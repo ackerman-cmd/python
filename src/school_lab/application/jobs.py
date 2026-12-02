@@ -11,7 +11,7 @@ from functools import partial
 from typing import Protocol
 from uuid import UUID, uuid4
 
-from school_lab.application.reporting import utc_now, validate_report
+from school_lab.application.reporting import utc_now
 from school_lab.domain.hashing import config_hash, submission_hash
 from school_lab.domain.models import AnalysisContext, AnalysisReport, Submission
 
@@ -146,7 +146,7 @@ class Dispatcher:
                 # Exactly one cancellation, even for simultaneous HTTP cancellations.
                 if not task.cancelling():
                     task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+                await asyncio.shield(asyncio.gather(task, return_exceptions=True))
             return await self.status(job_id)
 
     async def close(self) -> None:
@@ -155,8 +155,15 @@ class Dispatcher:
         if self._scheduler is not None:
             await self._scheduler
             self._scheduler = None
-        for job_id in list(self._active):
-            await self.cancel(job_id)
+        # Reap every local worker even if PostgreSQL is temporarily unavailable.
+        # Uncommitted terminal transitions are resolved by recover() at startup.
+        tasks = list(self._active.items())
+        for _, task in tasks:
+            if not task.cancelling():
+                task.cancel()
+        await asyncio.gather(*(task for _, task in tasks), return_exceptions=True)
+        for job_id, _ in tasks:
+            await self.store.finish(job_id, Status.CANCELLED)
 
     async def _dispatch(self) -> None:
         while not self._closing:
@@ -191,12 +198,21 @@ class Dispatcher:
         try:
             async with asyncio.timeout(self.timeout):
                 report = await self.runner(work)
-                validate_report(report, work.submission, work.context)
-                if (report.analyzer_id, report.analyzer_version) != (
+                # The sync AnalysisService validates findings inside the child.
+                if (
+                    report.submission_id,
+                    report.submission_hash,
+                    report.analyzer_id,
+                    report.analyzer_version,
+                    report.config_hash,
+                ) != (
+                    job.submission_id,
+                    job.submission_hash,
                     job.analyzer_id,
                     job.analyzer_version,
+                    job.config_hash,
                 ):
-                    raise ValueError("Unexpected analyzer identity")
+                    raise ValueError("Report does not match this attempt")
         except TimeoutError:
             await self.store.finish(job.job_id, Status.TIMED_OUT, "timeout")
         except asyncio.CancelledError:

@@ -1,4 +1,73 @@
-# ЛР 1 — Приём работ и расширяемые анализаторы
+# School Lab · Backend
+
+Проект развивается от приёма сдач в ЛР 1 к поиску похожих решений в ЛР 2 и сервису
+фонового анализа в ЛР 3. Версии для сдачи отмечены тегами `lab-1`, `lab-2` и `lab-3`.
+
+## ЛР 3 — Запуск API и защита
+
+Команды PowerShell выполняются из корня репозитория. Для API нужны Python 3.12+
+и PostgreSQL. Проверенная конфигурация использует Python 3.13.1 и PostgreSQL 17.
+
+```powershell
+py -3.13 -m venv .venv-lab3
+.\.venv-lab3\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.lock
+python -m pip install --no-build-isolation --no-deps -e .
+python scripts/lab3/init_auth.py
+$env:LAB3_AUTH_FILE = (Resolve-Path artifacts/lab3/auth.json).Path
+```
+
+Если есть собственная БД, задайте `LAB3_DATABASE_URL` в формате
+`postgresql+asyncpg://USER:PASSWORD@HOST:PORT/DATABASE` с правами на миграции.
+Для отдельной БД в Docker Compose выполните команды ниже. Сохраните сгенерированный
+пароль локально для повторного подключения к тому же тому PostgreSQL.
+
+```powershell
+$env:LAB3_DB_PASSWORD = python -c "import secrets; print(secrets.token_hex(24))"
+docker compose up -d --wait
+$env:LAB3_DATABASE_URL = "postgresql+asyncpg://school_lab:$($env:LAB3_DB_PASSWORD)@127.0.0.1:55432/school_lab"
+```
+
+Примените миграцию и запустите API одним процессом. Для защиты задайте задержку
+в три секунды, чтобы успеть увидеть `running`. По умолчанию задержка равна нулю.
+
+```powershell
+python -m alembic upgrade head
+$env:LAB3_DELAY_SECONDS = "3"
+python -m uvicorn school_lab.interfaces.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Swagger UI доступен по адресу `http://127.0.0.1:8000/docs`. В **Authorize**
+введите ключ нужного пользователя из локального `artifacts/lab3/auth.json`.
+Генератор создаёт токены студента `student-001` и преподавателя задания
+`assignment-01`. Повторный запуск генератора сохраняет существующие токены.
+
+В другом терминале из корня репозитория выполните первую команду. Она отменяет
+задачу в состоянии `running`, запускает вторую и сохраняет ID и хеш готового отчёта.
+Остановите Uvicorn через Ctrl+C и запустите той же командой в первом терминале.
+Теперь выполните вторую команду. Она сверит оба статуса и SHA-256 отчёта.
+
+```powershell
+.\.venv-lab3\Scripts\python.exe scripts/lab3/demo.py before
+# После перезапуска API
+.\.venv-lab3\Scripts\python.exe scripts/lab3/demo.py after
+```
+
+Полная проверка с чистой тестовой БД использует `initdb` и `pg_ctl` из PATH.
+При использовании Docker укажите `$env:LAB3_TEST_ADMIN_URL = $env:LAB3_DATABASE_URL`.
+Тесты создают собственные временные БД. Роли для тестов нужно право `CREATEDB`.
+
+```powershell
+python -m pytest -q --cov=school_lab --cov-branch
+python -m ruff check src tests scripts/lab3 migrations
+python -m mypy src
+python scripts/lab3/benchmark.py --repeats 3
+```
+
+Переходы состояний, HTTP-контракт, результаты испытаний и ограничения приведены
+в [отчёте ЛР 3](docs/lab3/REPORT.md).
+
+## ЛР 1 — Приём работ и расширяемые анализаторы
 
 **Backend.** Python 3.12+, Pydantic 2. Итог ЛР 1 доступен по тегу `lab-1`.
 Приём неизменяемых версий, строгая валидация, частичный импорт JSONL и заменяемые анализаторы.

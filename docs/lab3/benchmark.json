@@ -1,0 +1,100 @@
+{
+  "python": "3.13.1",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "jobs": 20,
+  "load": "async I/O delay + LengthAnalyzer, fresh process per CPU job",
+  "lines_of_code_per_job": 128,
+  "delay_seconds": 0.1,
+  "repeats": 3,
+  "dataset_sha256": "dff82b8fb6e11b3f15cf608737f4a70b0578203d2b24ebfc48bea00f7356c160",
+  "modes": {
+    "thread_1": {
+      "samples": [
+        {
+          "wall_seconds": 2.1985,
+          "jobs_per_second": 9.0971,
+          "errors": 0
+        },
+        {
+          "wall_seconds": 2.175,
+          "jobs_per_second": 9.1955,
+          "errors": 0
+        },
+        {
+          "wall_seconds": 2.1875,
+          "jobs_per_second": 9.1429,
+          "errors": 0
+        }
+      ],
+      "median_wall_seconds": 2.1875,
+      "median_jobs_per_second": 9.1429,
+      "total_errors": 0
+    },
+    "thread_3": {
+      "samples": [
+        {
+          "wall_seconds": 0.774,
+          "jobs_per_second": 25.8396,
+          "errors": 0
+        },
+        {
+          "wall_seconds": 0.7694,
+          "jobs_per_second": 25.9931,
+          "errors": 0
+        },
+        {
+          "wall_seconds": 0.7782,
+          "jobs_per_second": 25.7012,
+          "errors": 0
+        }
+      ],
+      "median_wall_seconds": 0.774,
+      "median_jobs_per_second": 25.8396,
+      "total_errors": 0
+    },
+    "process_1": {
+      "samples": [
+        {
+          "wall_seconds": 8.8823,
+          "jobs_per_second": 2.2517,
+          "errors": 0
+        },
+        {
+          "wall_seconds": 8.8595,
+          "jobs_per_second": 2.2575,
+          "errors": 0
+        },
+        {
+          "wall_seconds": 8.888,
+          "jobs_per_second": 2.2502,
+          "errors": 0
+        }
+      ],
+      "median_wall_seconds": 8.8823,
+      "median_jobs_per_second": 2.2517,
+      "total_errors": 0
+    },
+    "process_3": {
+      "samples": [
+        {
+          "wall_seconds": 3.1601,
+          "jobs_per_second": 6.329,
+          "errors": 0
+        },
+        {
+          "wall_seconds": 3.3797,
+          "jobs_per_second": 5.9176,
+          "errors": 0
+        },
+        {
+          "wall_seconds": 3.4369,
+          "jobs_per_second": 5.8192,
+          "errors": 0
+        }
+      ],
+      "median_wall_seconds": 3.3797,
+      "median_jobs_per_second": 5.9176,
+      "total_errors": 0
+    }
+  }
+}

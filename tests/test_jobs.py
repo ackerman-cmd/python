@@ -1,6 +1,5 @@
 import asyncio
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -125,7 +124,7 @@ def test_timeout_replay_conflict_and_new_attempt(work: Work) -> None:
     asyncio.run(scenario())
 
 
-def test_real_process_report_and_reaping(work: Work, tmp_path: Path) -> None:
+def test_real_process_report_and_reaping(work: Work) -> None:
     async def scenario() -> None:
         async with asyncio.timeout(15):
             report = await run_process(work)
@@ -149,5 +148,48 @@ def test_real_process_report_and_reaping(work: Work, tmp_path: Path) -> None:
                 with pytest.raises(asyncio.CancelledError):
                     await task
             assert processes[0].returncode is not None
+
+    asyncio.run(scenario())
+
+
+def test_failed_report_save_does_not_lose_next_job(work: Work) -> None:
+    class FaultyStore(MemoryJobs):
+        async def finish(self, job_id, status, code=None, report=None):
+            if status == Status.SUCCEEDED and not self.reports and report.submission_id == "broken":
+                raise OSError("simulated storage error")
+            await super().finish(job_id, status, code, report)
+
+    async def scenario() -> None:
+        store, runner = FaultyStore(), ControlledAnalyzer()
+        runner.gate.set()
+        dispatcher = Dispatcher(store, runner, concurrency_limit=1)
+        await dispatcher.start()
+        try:
+            broken = replace(work, submission=replace(work.submission, submission_id="broken"))
+            first = await dispatcher.enqueue(broken, "s", "first")
+            second = await dispatcher.enqueue(work, "s", "second")
+            await settled(store)
+            assert (await store.get(first.job_id)).error_code == "persistence_error"
+            assert list(store.reports) == [second.job_id]
+        finally:
+            await dispatcher.close()
+
+    asyncio.run(scenario())
+
+
+def test_shutdown_reaps_every_runner_even_when_storage_is_down(work: Work) -> None:
+    async def scenario() -> None:
+        store, runner = MemoryJobs(), ControlledAnalyzer()
+        dispatcher = Dispatcher(store, runner, concurrency_limit=2)
+        await dispatcher.start()
+        for key in ("first", "second"):
+            await dispatcher.enqueue(work, "s", key)
+            await asyncio.wait_for(runner.started.get(), 2)
+        with patch.object(store, "finish", side_effect=OSError("database unavailable")):
+            with pytest.raises(OSError):
+                await dispatcher.close()
+        assert runner.active == 0
+        await store.recover()
+        assert all(job.error_code == "interrupted" for job in store.jobs.values())
 
     asyncio.run(scenario())

@@ -28,7 +28,11 @@ class MemoryJobs:
         live = sum(job.status in (Status.PENDING, Status.RUNNING) for job in self.jobs.values())
         if live >= capacity:
             raise QueueFull
-        attempt = 1 + sum(w.fingerprint == work.fingerprint for w in self.work.values())
+        fingerprint = work.fingerprint
+        attempt = 1 + sum(
+            (j.submission_hash, j.analyzer_id, j.config_hash) == fingerprint
+            for j in self.jobs.values()
+        )
         job = AnalysisJob.pending(work, attempt)
         self.jobs[job.job_id] = job
         self.work[job.job_id] = work
