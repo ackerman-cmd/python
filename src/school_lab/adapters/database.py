@@ -157,7 +157,6 @@ class PostgresJobs:
                 if self._leader is connection:
                     self._leader = None
                     self._disconnected = True
-                # Closing the physical session releases the lock even if shutdown is interrupted.
                 await connection.invalidate()
 
     def _owner(self) -> AsyncConnection:
@@ -167,7 +166,6 @@ class PostgresJobs:
 
     @asynccontextmanager
     async def _execution_session(self) -> AsyncIterator[AsyncSession]:
-        # A reconnecting pool must never claim work on behalf of a former lock owner.
         async with self._leader_lock:
             connection = self._owner()
             try:
@@ -179,7 +177,6 @@ class PostgresJobs:
                 raise
 
     async def accept(self, submission: Submission) -> tuple[Submission, bool]:
-        """Insert once. On collision return the original for authorization and comparison."""
         async with self.sessions.begin() as session:
             stmt = insert(Original).values(
                 submission_id=submission.submission_id,
@@ -213,8 +210,6 @@ class PostgresJobs:
         self._owner()
         digest, analyzer, config = work.fingerprint
         async with self.sessions.begin() as session:
-            # The count, attempt number and insert form one admission decision, even
-            # for concurrent callers using separate connections and different keys.
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(current_schema(), 3002))")
             )

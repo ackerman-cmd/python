@@ -10,8 +10,6 @@ from school_lab.domain.models import AnalysisContext
 
 
 def exit_if_parent_disappears() -> None:
-    # The parent holds the write end open until the child exits. EOF also
-    # arrives after a hard server crash, even while the analyzer is stuck.
     if not os.read(sys.stdin.fileno(), 1):
         os._exit(1)
 

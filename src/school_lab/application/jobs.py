@@ -26,11 +26,11 @@ class Status(StrEnum):
 
 
 class QueueFull(Exception):
-    """Admission would exceed the active plus waiting capacity."""
+    pass
 
 
 class KeyConflict(Exception):
-    """An idempotency key already identifies a different analysis."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,11 +91,11 @@ class JobStore(Protocol):
 
 
 class DispatcherUnavailable(RuntimeError):
-    """The dispatcher cannot own or supervise new work."""
+    pass
 
 
 class ReportRejected(Exception):
-    """The report cannot be committed even on a healthy connection."""
+    pass
 
 
 @dataclass(slots=True)
@@ -112,8 +112,6 @@ type Runner = Callable[[Work], Awaitable[AnalysisReport]]
 
 
 class Dispatcher:
-    """One asyncio loop owns admission notifications, live tasks and cancellation."""
-
     def __init__(
         self,
         store: JobStore,
@@ -201,7 +199,6 @@ class Dispatcher:
             except Exception:
                 log.exception("Could not claim pending analysis")
             if not self._stopping.is_set():
-                # Also discovers a committed request whose caller disconnected before notify.
                 try:
                     async with asyncio.timeout(1):
                         await self._wake.wait()

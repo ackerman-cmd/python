@@ -57,7 +57,6 @@ def server(directory: Path, env: dict[str, str]) -> Iterator[httpx.Client]:
                     raise AssertionError("HTTP server failed to become ready")
                 yield client
         finally:
-            # A hard process stop deliberately bypasses the lifespan shutdown hook.
             proc.kill()
             proc.wait(timeout=10)
 
@@ -123,7 +122,6 @@ def test_api_permissions_cancellation_and_real_process_restart(
             == 404
         )
         assert client.post(analyze, headers=own, json={}).status_code == 422
-        # Long controlled delay keeps the job running through all access checks.
         a = enqueue(client, "cancel")
         poll(client, a, "running")
         job_path = "/jobs/" + a["job_id"]

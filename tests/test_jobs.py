@@ -20,8 +20,6 @@ from school_lab.domain.models import AnalysisContext, AnalysisReport
 
 
 class ControlledAnalyzer:
-    """A closed gate can hold a job indefinitely or release it with an error."""
-
     def __init__(self) -> None:
         self.started: asyncio.Queue[str] = asyncio.Queue()
         self.gate = asyncio.Event()
@@ -279,7 +277,6 @@ def test_cancel_reserves_capacity_until_cleanup_even_if_client_leaves(work: Work
             request.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await request
-            # Keep cleanup open across the deadline and a second cancellation request.
             second = asyncio.create_task(service.cancel(job.job_id))
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(asyncio.shield(second), 0.15)

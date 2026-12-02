@@ -67,7 +67,6 @@ def test_concurrent_admission_atomic_rollback_and_restart(
         report = LengthAnalyzer().analyze(original, context)
         await store.finish(job.job_id, Status.SUCCEEDED, report=report)
         assert (await store.claim())[0].job_id == second.job_id
-        # A duplicate report_id fails during the commit, after the job update.
         with pytest.raises(ReportRejected) as rejected:
             await store.finish(second.job_id, Status.SUCCEEDED, report=report)
         assert isinstance(rejected.value.__cause__, IntegrityError)
@@ -124,7 +123,6 @@ def test_connection_loss_stops_workers_and_fences_old_dispatcher(
             first = await old.submissions.enqueue(original.submission_id, "length", "one", user)
             await asyncio.wait_for(started.wait(), 3)
             second = await old.submissions.enqueue(original.submission_id, "length", "two", user)
-            # Disconnect just the real PostgreSQL session that acquired the advisory lock.
             await connections[0].close()
             await asyncio.wait_for(stopped.wait(), 3)
             async with replacement.lifespan(None):

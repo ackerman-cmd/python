@@ -67,7 +67,6 @@ class Backend:
             try:
                 await self.dispatcher.close()
             except DispatcherUnavailable:
-                # A new lock owner will recover the interrupted attempts.
                 pass
 
         try:

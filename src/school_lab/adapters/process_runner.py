@@ -12,7 +12,6 @@ _report = TypeAdapter(AnalysisReport)
 
 
 async def run_process(work: Work) -> AnalysisReport:
-    """Kill and reap the child on timeout, cancellation or a broken exchange."""
     spawn = asyncio.create_task(
         asyncio.create_subprocess_exec(
             sys.executable,
@@ -39,5 +38,4 @@ async def run_process(work: Work) -> AnalysisReport:
                 process.kill()
             except ProcessLookupError:
                 pass
-        # Drain remaining output, including when cancellation interrupted a read.
         await process.communicate()
