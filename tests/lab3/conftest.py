@@ -1,5 +1,3 @@
-"""Isolate every integration test in its own migrated PostgreSQL database."""
-
 import asyncio
 import os
 import secrets

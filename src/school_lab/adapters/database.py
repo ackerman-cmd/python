@@ -1,6 +1,5 @@
-"""PostgreSQL storage. Every operation owns its session and transaction."""
-
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime
@@ -20,11 +19,26 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from school_lab.adapters.dto import parse_assignment, parse_submission
-from school_lab.application.jobs import AnalysisJob, KeyConflict, QueueFull, Status, Work
+from school_lab.application.jobs import (
+    AnalysisJob,
+    DispatcherUnavailable,
+    KeyConflict,
+    QueueFull,
+    ReportRejected,
+    Status,
+    Work,
+)
 from school_lab.application.reporting import utc_now
 from school_lab.domain.hashing import submission_hash
 from school_lab.domain.models import AnalysisContext, AnalysisReport, Submission
@@ -102,6 +116,9 @@ class SavedReport(Base):
 
 class PostgresJobs:
     def __init__(self, engine: AsyncEngine) -> None:
+        self._leader: AsyncConnection | None = None
+        self._leader_lock = asyncio.Lock()
+        self._disconnected = True
         self.engine = engine
         self.sessions = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -110,17 +127,56 @@ class PostgresJobs:
         return cls(create_async_engine(url, pool_pre_ping=True))
 
     @asynccontextmanager
-    async def leadership(self) -> AsyncIterator[None]:
-        """Only the owner may recover running attempts and supervise workers."""
-        expr = "hashtextextended(current_schema(), 3001)"
-        async with self.engine.connect() as conn:
-            if not await conn.scalar(text(f"SELECT pg_try_advisory_lock({expr})")):
-                raise RuntimeError("A dispatcher is already active in this database schema")
-            await conn.commit()
+    async def leadership(self, on_loss: Callable[[], None] | None = None) -> AsyncIterator[None]:
+        if self._leader is not None:
+            raise RuntimeError("A dispatcher is already active in this database schema")
+        async with self.engine.connect() as connection:
             try:
-                yield
+                if not await connection.scalar(
+                    text("SELECT pg_try_advisory_lock(hashtextextended(current_schema(), 3001))")
+                ):
+                    raise RuntimeError("A dispatcher is already active in this database schema")
+                await connection.commit()
+                raw = (await connection.get_raw_connection()).driver_connection
+                if raw is None or raw.is_closed():
+                    raise DispatcherUnavailable("PostgreSQL leadership was lost")
+
+                def disconnected(_: object) -> None:
+                    self._disconnected = True
+                    if on_loss is not None:
+                        on_loss()
+
+                self._leader = connection
+                self._disconnected = False
+                raw.add_termination_listener(disconnected)
+                try:
+                    yield
+                finally:
+                    raw.remove_termination_listener(disconnected)
             finally:
-                await conn.execute(text(f"SELECT pg_advisory_unlock({expr})"))
+                if self._leader is connection:
+                    self._leader = None
+                    self._disconnected = True
+                # Closing the physical session releases the lock even if shutdown is interrupted.
+                await connection.invalidate()
+
+    def _owner(self) -> AsyncConnection:
+        if self._disconnected or self._leader is None or self._leader.invalidated:
+            raise DispatcherUnavailable("PostgreSQL leadership was lost")
+        return self._leader
+
+    @asynccontextmanager
+    async def _execution_session(self) -> AsyncIterator[AsyncSession]:
+        # A reconnecting pool must never claim work on behalf of a former lock owner.
+        async with self._leader_lock:
+            connection = self._owner()
+            try:
+                async with self.sessions(bind=connection) as session, session.begin():
+                    yield session
+            except DBAPIError as exc:
+                if exc.connection_invalidated or self._disconnected:
+                    raise DispatcherUnavailable("PostgreSQL leadership was lost") from exc
+                raise
 
     async def accept(self, submission: Submission) -> tuple[Submission, bool]:
         """Insert once. On collision return the original for authorization and comparison."""
@@ -146,7 +202,7 @@ class PostgresJobs:
             return parse_submission(row.payload)
 
     async def recover(self) -> None:
-        async with self.sessions.begin() as session:
+        async with self._execution_session() as session:
             await session.execute(
                 update(Attempt)
                 .where(Attempt.status == Status.RUNNING)
@@ -154,6 +210,7 @@ class PostgresJobs:
             )
 
     async def admit(self, work: Work, owner: str, key: str, capacity: int) -> AnalysisJob:
+        self._owner()
         digest, analyzer, config = work.fingerprint
         async with self.sessions.begin() as session:
             # The count, attempt number and insert form one admission decision, even
@@ -161,6 +218,7 @@ class PostgresJobs:
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(current_schema(), 3002))")
             )
+            self._owner()
             prior = await session.scalar(
                 select(Attempt).where(Attempt.owner == owner, Attempt.request_key == key)
             )
@@ -199,7 +257,7 @@ class PostgresJobs:
             return job
 
     async def claim(self) -> tuple[AnalysisJob, Work] | None:
-        async with self.sessions.begin() as session:
+        async with self._execution_session() as session:
             row = await session.scalar(
                 select(Attempt)
                 .where(Attempt.status == Status.PENDING)
@@ -231,21 +289,28 @@ class PostgresJobs:
         code: str | None = None,
         report: AnalysisReport | None = None,
     ) -> None:
-        async with self.sessions.begin() as session:
-            row = await session.get(Attempt, job_id, with_for_update=True)
-            if row is None:
-                raise KeyError(job_id)
-            if row.status != Status.RUNNING and not (
-                row.status == Status.PENDING and status == Status.CANCELLED
-            ):
-                return
-            row.status, row.finished_at, row.error_code = status, utc_now(), code
+        try:
+            async with self._execution_session() as session:
+                row = await session.get(Attempt, job_id, with_for_update=True)
+                if row is None:
+                    raise KeyError(job_id)
+                if row.status != Status.RUNNING and not (
+                    row.status == Status.PENDING and status == Status.CANCELLED
+                ):
+                    return
+                row.status, row.finished_at, row.error_code = status, utc_now(), code
+                if status == Status.SUCCEEDED:
+                    if report is None:
+                        raise ValueError("Missing report")
+                    session.add(
+                        SavedReport(
+                            job_id=job_id, report_id=report.report_id, payload=asdict(report)
+                        )
+                    )
+        except (DataError, IntegrityError) as exc:
             if status == Status.SUCCEEDED:
-                if report is None:
-                    raise ValueError("Missing report")
-                session.add(
-                    SavedReport(job_id=job_id, report_id=report.report_id, payload=asdict(report))
-                )
+                raise ReportRejected("PostgreSQL rejected the report") from exc
+            raise
 
     async def reports(self, submission_id: str) -> list[dict[str, object]]:
         async with self.sessions() as session:

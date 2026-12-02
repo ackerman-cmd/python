@@ -1,5 +1,3 @@
-"""Create a local demo identity file with fresh opaque tokens (one per role)."""
-
 import json
 import secrets
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""Run 'before', restart Uvicorn, then run 'after' against the same PostgreSQL."""
-
 import argparse
 import json
 import os

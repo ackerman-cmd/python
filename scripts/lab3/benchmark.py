@@ -1,5 +1,3 @@
-"""Compare identical finite batches through the Stage A dispatcher."""
-
 import argparse
 import asyncio
 import json

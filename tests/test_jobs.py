@@ -8,7 +8,14 @@ from school_lab.adapters.dto import parse_submission
 from school_lab.adapters.memory_jobs import MemoryJobs
 from school_lab.adapters.process_runner import run_process
 from school_lab.analyzers.basic import LengthAnalyzer
-from school_lab.application.jobs import Dispatcher, KeyConflict, QueueFull, Status, Work
+from school_lab.application.jobs import (
+    Dispatcher,
+    KeyConflict,
+    QueueFull,
+    ReportRejected,
+    Status,
+    Work,
+)
 from school_lab.domain.models import AnalysisContext, AnalysisReport
 
 
@@ -156,7 +163,7 @@ def test_failed_report_save_does_not_lose_next_job(work: Work) -> None:
     class FaultyStore(MemoryJobs):
         async def finish(self, job_id, status, code=None, report=None):
             if status == Status.SUCCEEDED and not self.reports and report.submission_id == "broken":
-                raise OSError("simulated storage error")
+                raise ReportRejected("report constraint violation")
             await super().finish(job_id, status, code, report)
 
     async def scenario() -> None:
@@ -191,5 +198,134 @@ def test_shutdown_reaps_every_runner_even_when_storage_is_down(work: Work) -> No
         assert runner.active == 0
         await store.recover()
         assert all(job.error_code == "interrupted" for job in store.jobs.values())
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "expected", [Status.SUCCEEDED, Status.FAILED, Status.TIMED_OUT, Status.CANCELLED]
+)
+def test_retries_only_the_terminal_write(work: Work, expected: Status) -> None:
+    async def scenario() -> None:
+        store = MemoryJobs()
+        attempted, resume_write = asyncio.Event(), asyncio.Event()
+        calls = 0
+        writes = 0
+
+        async def runner(value: Work) -> AnalysisReport:
+            nonlocal calls
+            calls += 1
+            if expected == Status.FAILED:
+                raise ValueError("analysis failure")
+            if expected == Status.TIMED_OUT:
+                await asyncio.Event().wait()
+            if expected == Status.CANCELLED:
+                raise asyncio.CancelledError
+            return LengthAnalyzer().analyze(value.submission, value.context)
+
+        original_finish = store.finish
+
+        async def transient(*args, **kwargs):
+            nonlocal writes
+            writes += 1
+            if writes == 1:
+                attempted.set()
+                raise OSError("first transaction unavailable")
+            await resume_write.wait()
+            await original_finish(*args, **kwargs)
+
+        service = Dispatcher(store, runner, concurrency_limit=1, queue_limit=0, timeout=0.1)
+        with patch.object(store, "finish", side_effect=transient):
+            await service.start()
+            try:
+                job = await service.enqueue(work, "s", "first")
+                await asyncio.wait_for(attempted.wait(), 2)
+                with pytest.raises(QueueFull):
+                    await service.enqueue(work, "s", "second")
+                resume_write.set()
+                await settled(store)
+                assert (await service.status(job.job_id)).status == expected
+                assert len(store.reports) == int(expected == Status.SUCCEEDED)
+                assert calls == 1 and writes == 2
+                assert (await service.enqueue(work, "s", "second")).attempt_no == 2
+            finally:
+                resume_write.set()
+                await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_cancel_reserves_capacity_until_cleanup_even_if_client_leaves(work: Work) -> None:
+    async def scenario() -> None:
+        store = MemoryJobs()
+        started, cleaning, released = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def runner(value: Work) -> AnalysisReport:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaning.set()
+                await released.wait()
+            return LengthAnalyzer().analyze(value.submission, value.context)
+
+        service = Dispatcher(store, runner, concurrency_limit=1, queue_limit=0, timeout=0.1)
+        await service.start()
+        try:
+            job = await service.enqueue(work, "s", "one")
+            await asyncio.wait_for(started.wait(), 2)
+            request = asyncio.create_task(service.cancel(job.job_id))
+            await asyncio.wait_for(cleaning.wait(), 2)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            # Keep cleanup open across the deadline and a second cancellation request.
+            second = asyncio.create_task(service.cancel(job.job_id))
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(second), 0.15)
+            assert (await service.status(job.job_id)).status == Status.RUNNING
+            with pytest.raises(QueueFull):
+                await service.enqueue(work, "s", "two")
+            released.set()
+            assert (await asyncio.wait_for(second, 2)).status == Status.CANCELLED
+            assert not store.reports
+            assert (await service.enqueue(work, "s", "two")).attempt_no == 2
+        finally:
+            released.set()
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_timeout_stays_terminal_when_cancel_arrives_during_cleanup(work: Work) -> None:
+    async def scenario() -> None:
+        store = MemoryJobs()
+        cleaning, release = asyncio.Event(), asyncio.Event()
+
+        async def runner(value: Work) -> AnalysisReport:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaning.set()
+                await release.wait()
+            return LengthAnalyzer().analyze(value.submission, value.context)
+
+        dispatcher = Dispatcher(store, runner, concurrency_limit=1, queue_limit=0, timeout=0.05)
+        await dispatcher.start()
+        try:
+            job = await dispatcher.enqueue(work, "s", "timeout-first")
+            await asyncio.wait_for(cleaning.wait(), 2)
+            request = asyncio.create_task(dispatcher.cancel(job.job_id))
+            await asyncio.sleep(0)
+            assert not request.done()
+            with pytest.raises(QueueFull):
+                await dispatcher.enqueue(work, "s", "next")
+            release.set()
+            terminal = await asyncio.wait_for(request, 2)
+            assert (terminal.status, terminal.error_code) == (Status.TIMED_OUT, "timeout")
+            assert not store.reports
+        finally:
+            release.set()
+            await dispatcher.close()
 
     asyncio.run(scenario())

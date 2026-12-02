@@ -1,5 +1,3 @@
-"""Lifecycle of a bounded, single-dispatcher analysis service."""
-
 import asyncio
 import logging
 import math
@@ -92,6 +90,24 @@ class JobStore(Protocol):
     ) -> None: ...
 
 
+class DispatcherUnavailable(RuntimeError):
+    """The dispatcher cannot own or supervise new work."""
+
+
+class ReportRejected(Exception):
+    """The report cannot be committed even on a healthy connection."""
+
+
+@dataclass(slots=True)
+class ActiveJob:
+    analysis: asyncio.Task[AnalysisReport]
+    completion: asyncio.Task[None]
+
+    def cancel(self) -> None:
+        if not self.analysis.done() and not self.analysis.cancelling():
+            self.analysis.cancel()
+
+
 type Runner = Callable[[Work], Awaitable[AnalysisReport]]
 
 
@@ -114,23 +130,23 @@ class Dispatcher:
         self.limit = concurrency_limit
         self.capacity = concurrency_limit + queue_limit
         self.timeout = timeout
-        self._active: dict[UUID, asyncio.Task[None]] = {}
+        self._active: dict[UUID, ActiveJob] = {}
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
         self._scheduler: asyncio.Task[None] | None = None
-        self._closing = False
+        self._stopping = asyncio.Event()
 
     async def start(self) -> None:
         if self._scheduler is not None:
             raise RuntimeError("Dispatcher already started")
         await self.store.recover()
-        self._closing = False
+        self._stopping = asyncio.Event()
         self._wake.set()
         self._scheduler = asyncio.create_task(self._dispatch())
 
     async def enqueue(self, work: Work, owner: str, key: str) -> AnalysisJob:
-        if self._closing or self._scheduler is None:
-            raise RuntimeError("Dispatcher is stopped")
+        if self._stopping.is_set() or self._scheduler is None:
+            raise DispatcherUnavailable("Dispatcher is stopped")
         job = await self.store.admit(work, owner, key, self.capacity)
         self._wake.set()
         return job
@@ -140,47 +156,51 @@ class Dispatcher:
 
     async def cancel(self, job_id: UUID) -> AnalysisJob:
         async with self._lock:
-            await self.store.finish(job_id, Status.CANCELLED)
-            task = self._active.get(job_id)
-            if task is not None:
-                # Exactly one cancellation, even for simultaneous HTTP cancellations.
-                if not task.cancelling():
-                    task.cancel()
-                await asyncio.shield(asyncio.gather(task, return_exceptions=True))
-            return await self.status(job_id)
+            active = self._active.get(job_id)
+            if active is None:
+                await self.store.finish(job_id, Status.CANCELLED)
+            else:
+                active.cancel()
+        if active is not None:
+            await self._join([active])
+        return await self.status(job_id)
+
+    async def _join(self, active: list[ActiveJob]) -> None:
+        results = await asyncio.shield(
+            asyncio.gather(*(item.completion for item in active), return_exceptions=True)
+        )
+        for result in results:
+            if isinstance(result, Exception):
+                raise result
 
     async def close(self) -> None:
-        self._closing = True
+        self._stopping.set()
         self._wake.set()
         if self._scheduler is not None:
             await self._scheduler
             self._scheduler = None
-        # Reap every local worker even if PostgreSQL is temporarily unavailable.
-        # Uncommitted terminal transitions are resolved by recover() at startup.
-        tasks = list(self._active.items())
-        for _, task in tasks:
-            if not task.cancelling():
-                task.cancel()
-        await asyncio.gather(*(task for _, task in tasks), return_exceptions=True)
-        for job_id, _ in tasks:
-            await self.store.finish(job_id, Status.CANCELLED)
+        active = list(self._active.values())
+        for item in active:
+            item.cancel()
+        await self._join(active)
 
     async def _dispatch(self) -> None:
-        while not self._closing:
+        while not self._stopping.is_set():
             self._wake.clear()
             try:
                 async with self._lock:
-                    while len(self._active) < self.limit and not self._closing:
+                    while len(self._active) < self.limit and not self._stopping.is_set():
                         item = await self.store.claim()
                         if item is None:
                             break
                         job, work = item
-                        task = asyncio.create_task(self._execute(job, work))
-                        self._active[job.job_id] = task
-                        task.add_done_callback(partial(self._released, job.job_id))
+                        analysis = asyncio.create_task(self._analyze(job, work))
+                        completion = asyncio.create_task(self._complete(job.job_id, analysis))
+                        self._active[job.job_id] = ActiveJob(analysis, completion)
+                        completion.add_done_callback(partial(self._released, job.job_id))
             except Exception:
                 log.exception("Could not claim pending analysis")
-            if not self._closing:
+            if not self._stopping.is_set():
                 # Also discovers a committed request whose caller disconnected before notify.
                 try:
                     async with asyncio.timeout(1):
@@ -194,34 +214,74 @@ class Dispatcher:
         if not task.cancelled() and (error := task.exception()) is not None:
             log.error("Could not persist analysis outcome for %s", job_id, exc_info=error)
 
-    async def _execute(self, job: AnalysisJob, work: Work) -> None:
+    async def _analyze(self, job: AnalysisJob, work: Work) -> AnalysisReport:
+        report = await self.runner(work)
+        if (
+            report.submission_id,
+            report.submission_hash,
+            report.analyzer_id,
+            report.analyzer_version,
+            report.config_hash,
+        ) != (
+            job.submission_id,
+            job.submission_hash,
+            job.analyzer_id,
+            job.analyzer_version,
+            job.config_hash,
+        ):
+            raise ValueError("Report does not match this attempt")
+        return report
+
+    async def _complete(self, job_id: UUID, analysis: asyncio.Task[AnalysisReport]) -> None:
+        done, _ = await asyncio.wait({analysis}, timeout=self.timeout)
+        timed_out = not done and not analysis.cancelling()
+        if timed_out:
+            analysis.cancel()
         try:
-            async with asyncio.timeout(self.timeout):
-                report = await self.runner(work)
-                # The sync AnalysisService validates findings inside the child.
-                if (
-                    report.submission_id,
-                    report.submission_hash,
-                    report.analyzer_id,
-                    report.analyzer_version,
-                    report.config_hash,
-                ) != (
-                    job.submission_id,
-                    job.submission_hash,
-                    job.analyzer_id,
-                    job.analyzer_version,
-                    job.config_hash,
-                ):
-                    raise ValueError("Report does not match this attempt")
-        except TimeoutError:
-            await self.store.finish(job.job_id, Status.TIMED_OUT, "timeout")
+            report = await analysis
         except asyncio.CancelledError:
+            if timed_out:
+                await self._persist(job_id, Status.TIMED_OUT, "timeout")
+            else:
+                await self._persist(job_id, Status.CANCELLED)
             raise
+        except TimeoutError:
+            await self._persist(job_id, Status.TIMED_OUT, "timeout")
         except Exception:
-            await self.store.finish(job.job_id, Status.FAILED, "analysis_error")
+            await self._persist(job_id, Status.FAILED, "analysis_error")
         else:
+            if timed_out:
+                await self._persist(job_id, Status.TIMED_OUT, "timeout")
+            elif analysis.cancelling():
+                await self._persist(job_id, Status.CANCELLED)
+            else:
+                await self._persist(job_id, Status.SUCCEEDED, report=report)
+
+    async def _persist(
+        self,
+        job_id: UUID,
+        status: Status,
+        code: str | None = None,
+        report: AnalysisReport | None = None,
+    ) -> None:
+        delay = 0.1
+        while True:
             try:
-                await self.store.finish(job.job_id, Status.SUCCEEDED, report=report)
+                await self.store.finish(job_id, status, code, report)
+                return
+            except DispatcherUnavailable:
+                raise
+            except ReportRejected:
+                if status != Status.SUCCEEDED:
+                    raise
+                status, code, report = Status.FAILED, "persistence_error", None
             except Exception:
-                log.exception("Report transaction failed for %s", job.job_id)
-                await self.store.finish(job.job_id, Status.FAILED, "persistence_error")
+                if self._stopping.is_set():
+                    raise
+                log.exception("Retrying the outcome of job %s", job_id)
+                try:
+                    async with asyncio.timeout(delay):
+                        await self._stopping.wait()
+                except TimeoutError:
+                    pass
+                delay = min(2.0, delay * 2)

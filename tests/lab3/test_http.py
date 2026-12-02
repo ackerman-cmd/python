@@ -1,5 +1,3 @@
-"""Exercise the public API over TCP, kill its process and read the same database."""
-
 import json
 import os
 import secrets

@@ -11,89 +11,89 @@
     "thread_1": {
       "samples": [
         {
-          "wall_seconds": 2.1985,
-          "jobs_per_second": 9.0971,
+          "wall_seconds": 2.1819,
+          "jobs_per_second": 9.1663,
           "errors": 0
         },
         {
-          "wall_seconds": 2.175,
-          "jobs_per_second": 9.1955,
+          "wall_seconds": 2.1805,
+          "jobs_per_second": 9.1724,
           "errors": 0
         },
         {
-          "wall_seconds": 2.1875,
-          "jobs_per_second": 9.1429,
+          "wall_seconds": 2.1845,
+          "jobs_per_second": 9.1555,
           "errors": 0
         }
       ],
-      "median_wall_seconds": 2.1875,
-      "median_jobs_per_second": 9.1429,
+      "median_wall_seconds": 2.1819,
+      "median_jobs_per_second": 9.1663,
       "total_errors": 0
     },
     "thread_3": {
       "samples": [
         {
-          "wall_seconds": 0.774,
-          "jobs_per_second": 25.8396,
+          "wall_seconds": 0.7709,
+          "jobs_per_second": 25.9441,
           "errors": 0
         },
         {
-          "wall_seconds": 0.7694,
-          "jobs_per_second": 25.9931,
+          "wall_seconds": 0.7709,
+          "jobs_per_second": 25.9428,
           "errors": 0
         },
         {
-          "wall_seconds": 0.7782,
-          "jobs_per_second": 25.7012,
+          "wall_seconds": 0.776,
+          "jobs_per_second": 25.7729,
           "errors": 0
         }
       ],
-      "median_wall_seconds": 0.774,
-      "median_jobs_per_second": 25.8396,
+      "median_wall_seconds": 0.7709,
+      "median_jobs_per_second": 25.9428,
       "total_errors": 0
     },
     "process_1": {
       "samples": [
         {
-          "wall_seconds": 8.8823,
-          "jobs_per_second": 2.2517,
+          "wall_seconds": 8.3509,
+          "jobs_per_second": 2.395,
           "errors": 0
         },
         {
-          "wall_seconds": 8.8595,
-          "jobs_per_second": 2.2575,
+          "wall_seconds": 8.3823,
+          "jobs_per_second": 2.386,
           "errors": 0
         },
         {
-          "wall_seconds": 8.888,
-          "jobs_per_second": 2.2502,
+          "wall_seconds": 8.2443,
+          "jobs_per_second": 2.4259,
           "errors": 0
         }
       ],
-      "median_wall_seconds": 8.8823,
-      "median_jobs_per_second": 2.2517,
+      "median_wall_seconds": 8.3509,
+      "median_jobs_per_second": 2.395,
       "total_errors": 0
     },
     "process_3": {
       "samples": [
         {
-          "wall_seconds": 3.1601,
-          "jobs_per_second": 6.329,
+          "wall_seconds": 3.0848,
+          "jobs_per_second": 6.4834,
           "errors": 0
         },
         {
-          "wall_seconds": 3.3797,
-          "jobs_per_second": 5.9176,
+          "wall_seconds": 3.2136,
+          "jobs_per_second": 6.2236,
           "errors": 0
         },
         {
-          "wall_seconds": 3.4369,
-          "jobs_per_second": 5.8192,
+          "wall_seconds": 3.0257,
+          "jobs_per_second": 6.6101,
           "errors": 0
         }
       ],
-      "median_wall_seconds": 3.3797,
-      "median_jobs_per_second": 5.9176,
+      "median_wall_seconds": 3.0848,
+      "median_jobs_per_second": 6.4834,
       "total_errors": 0
     }
   }

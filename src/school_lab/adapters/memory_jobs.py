@@ -1,5 +1,3 @@
-"""Stage A store. All state belongs to one event loop and one process."""
-
 from dataclasses import replace
 from uuid import UUID
 

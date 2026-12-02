@@ -1,5 +1,3 @@
-"""Private subprocess entry point for the synchronous analysis service."""
-
 import json
 import os
 import sys

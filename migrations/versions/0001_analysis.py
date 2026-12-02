@@ -1,5 +1,3 @@
-"""Immutable submissions, job attempts and their committed reports."""
-
 import sqlalchemy as sa
 from alembic import op
 

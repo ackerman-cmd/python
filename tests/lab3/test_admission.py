@@ -1,5 +1,3 @@
-"""Concurrent HTTP requests use separate sessions against the migrated database."""
-
 import asyncio
 import json
 import secrets

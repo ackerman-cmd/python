@@ -1,5 +1,3 @@
-"""A supervised subprocess per sync analysis. Only JSON crosses the pipe."""
-
 import asyncio
 import json
 import sys

@@ -1,5 +1,3 @@
-"""Run migrations using the same async PostgreSQL driver as the API."""
-
 import asyncio
 import os
 
