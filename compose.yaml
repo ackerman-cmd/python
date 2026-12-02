@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: school_lab
+      POSTGRES_USER: school_lab
+      POSTGRES_PASSWORD: ${LAB3_DB_PASSWORD:?Set a local database password}
+    ports:
+      - "127.0.0.1:${LAB3_DB_PORT:-55432}:5432"
+    volumes:
+      - lab3_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "school_lab", "-d", "school_lab"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  lab3_pgdata:

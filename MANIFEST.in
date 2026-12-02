@@ -1,5 +1,7 @@
 include README.md AI_USAGE.md requirements-dev.lock
 include .gitignore
+include alembic.ini compose.yaml
+recursive-include migrations *.py *.mako
 recursive-include data *.json *.jsonl
 recursive-include docs *.md *.json *.xml
 recursive-include scripts *.py
