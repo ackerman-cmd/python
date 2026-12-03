@@ -22,6 +22,7 @@ from school_lab.application.submissions import Principal, SubmissionRequestError
 from school_lab.backend_bootstrap import Settings as Settings
 from school_lab.backend_bootstrap import build_backend
 from school_lab.domain.models import AnalysisReport
+from school_lab.interfaces.decisions import decision_router
 
 
 class AnalysisRequest(StrictInput):
@@ -38,7 +39,7 @@ class Receipt(StrictInput):
 def build_api(settings: Settings, runner: Runner | None = None) -> FastAPI:
     backend = build_backend(settings) if runner is None else build_backend(settings, runner)
     service = backend.submissions
-    app = FastAPI(title="School Lab · Анализ сдач", version="3", lifespan=backend.lifespan)
+    app = FastAPI(title="School Lab · Анализ сдач", version="1.0.0", lifespan=backend.lifespan)
     bearer = HTTPBearer(auto_error=False)
 
     async def principal(
@@ -50,6 +51,7 @@ def build_api(settings: Settings, runner: Runner | None = None) -> FastAPI:
         return user
 
     User = Annotated[Principal, Depends(principal)]
+    app.include_router(decision_router(backend.decisions, principal))
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:

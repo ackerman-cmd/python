@@ -1,7 +1,79 @@
 # School Lab · Backend
 
-Проект развивается от приёма сдач в ЛР 1 к поиску похожих решений в ЛР 2 и сервису
-фонового анализа в ЛР 3. Версии для сдачи отмечены тегами `lab-1`, `lab-2` и `lab-3`.
+Проект развивается от приёма сдач в ЛР 1 к поиску похожих решений в ЛР 2, сервису
+фонового анализа в ЛР 3 и восстановлению после отказов с ручным решением в ЛР 4.
+Предыдущие версии для сдачи отмечены тегами `lab-1`, `lab-2` и `lab-3`.
+
+## ЛР 4 — Релиз Backend
+
+Для запуска нужны Docker Engine с Linux-контейнерами и Docker Compose v2.
+Генерация локальной конфигурации требует Python 3.12+. Команды PowerShell выполняются
+из корня репозитория. Демо использует зависимости из `requirements-dev.lock`.
+
+```powershell
+py -3.13 -m venv .venv-lab4
+.\.venv-lab4\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.lock
+python -m pip install --no-build-isolation --no-deps -e .
+python scripts/lab4/init_env.py
+docker compose --env-file artifacts/lab4/release.env -p school-lab4 up --build -d --wait
+Invoke-RestMethod http://127.0.0.1:8000/health/live
+Invoke-RestMethod http://127.0.0.1:8000/health/ready
+python scripts/lab4/demo.py
+```
+
+Compose сначала проверяет PostgreSQL, затем применяет Alembic-миграции и запускает API.
+Образ содержит установленный wheel, закреплённые версии зависимостей и непривилегированного
+пользователя. API публикуется на loopback-интерфейсе. Демо принимает синтетическую сдачу
+с AI-декларацией, проверяет повтор HTTP-запроса, получает отчёт от лица преподавателя,
+сохраняет два разных решения и читает обратную связь от лица студента. Оно также проверяет
+отказ для чужого студента, преподавателя другого задания и попытки студента принять решение.
+Результат записывается в `artifacts/lab4/demo.json`.
+
+`init_env.py` создаёт случайный пароль БД и пять токенов в локальных
+`artifacts/lab4/release.env` и `artifacts/lab4/auth.json`. Повторный запуск сохраняет их.
+Сохраните оба файла для последующего подключения к тому же тому. Эти файлы исключены
+из Git и контекста сборки. `.env.example` показывает имена переменных с заполнителями.
+API получает путь auth-файла через окружение и читает файл через read-only bind mount.
+В CI временный PostgreSQL использует trust-аутентификацию на изолированном runner,
+его порт публикуется только на `127.0.0.1`. Для Compose пароль генерируется случайно.
+
+При занятых портах создайте отдельную конфигурацию и укажите соответствующий URL демо.
+
+```powershell
+python scripts/lab4/init_env.py --directory artifacts/lab4-alt --api-port 18000 --database-port 55434
+docker compose --env-file artifacts/lab4-alt/release.env -p school-lab4-alt up --build -d --wait
+python scripts/lab4/demo.py --url http://127.0.0.1:18000 --auth artifacts/lab4-alt/auth.json
+```
+
+Сервис работает одним процессом API с одним dispatcher. `uvicorn --workers 1`
+зафиксирован в образе. `LAB3_CONCURRENCY=3` означает число параллельных анализов внутри
+этого процесса. Для нескольких экземпляров нужна отдельная проверка координации.
+Штатная остановка и повторный запуск сохраняют PostgreSQL-том.
+
+```powershell
+docker compose --env-file artifacts/lab4/release.env -p school-lab4 stop
+docker compose --env-file artifacts/lab4/release.env -p school-lab4 up -d --wait
+```
+
+Для локальной проверки установите PostgreSQL 17 (`initdb`, `pg_ctl` в PATH)
+либо задайте `LAB3_TEST_ADMIN_URL` для отдельной тестовой БД с правом `CREATEDB`.
+Тесты создают и удаляют собственные временные базы.
+
+```powershell
+python -m pytest -q --cov=school_lab --cov-branch
+python -m ruff check src tests scripts migrations
+python -m mypy src
+python -m build --no-isolation
+```
+
+CI выполняет unit- и интеграционные тесты на PostgreSQL 17, проверяет типы,
+стиль, собирает wheel и устанавливает его в отдельное окружение вне исходного каталога.
+Для проверки передачи проекта другой студент или преподаватель запускает команды
+этого раздела из чистой копии, сохраняет среду, команды и фактический результат.
+Самостоятельный прогон разработчика и такой внешний запуск фиксируются отдельно
+в [отчёте ЛР 4](docs/lab4/REPORT.md). Переходы состояний, эксперименты с
+аварийной остановкой и команды просмотра попыток описаны в [этапе А](docs/lab4/STAGE_A.md).
 
 ## ЛР 3 — Запуск API и защита
 
@@ -24,7 +96,7 @@ $env:LAB3_AUTH_FILE = (Resolve-Path artifacts/lab3/auth.json).Path
 
 ```powershell
 $env:LAB3_DB_PASSWORD = python -c "import secrets; print(secrets.token_hex(24))"
-docker compose up -d --wait
+docker compose up -d --wait postgres
 $env:LAB3_DATABASE_URL = "postgresql+asyncpg://school_lab:$($env:LAB3_DB_PASSWORD)@127.0.0.1:55432/school_lab"
 ```
 

@@ -1,0 +1,55 @@
+name: Python checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.2
+        env:
+          POSTGRES_USER: school_lab_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: school_lab_ci
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U school_lab_ci -d school_lab_ci"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    env:
+      LAB3_TEST_ADMIN_URL: postgresql+asyncpg://school_lab_ci@127.0.0.1:5432/school_lab_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.1'
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: python -m pip install -r requirements-dev.lock
+      - run: python -m pip install --no-build-isolation --no-deps -e .
+      - run: python -m ruff check src tests scripts migrations
+      - run: python -m mypy src
+      - run: python -m pytest -q --cov=school_lab --cov-branch
+      - run: python -m build --no-isolation
+      - name: Install wheel outside the source tree
+        run: |
+          python -m venv "$RUNNER_TEMP/school-lab-wheel"
+          "$RUNNER_TEMP/school-lab-wheel/bin/python" -m pip install -r requirements.lock
+          "$RUNNER_TEMP/school-lab-wheel/bin/python" -m pip install --no-deps dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/school-lab-wheel/bin/python" -m pip check
+          "$RUNNER_TEMP/school-lab-wheel/bin/python" -m school_lab --help
+      - name: Run Compose release scenario
+        run: |
+          python scripts/lab4/init_env.py --directory artifacts/lab4-ci --api-port 18000 --database-port 55435
+          docker compose --env-file artifacts/lab4-ci/release.env -p school-lab4-ci up --build -d --wait --wait-timeout 120
+          python scripts/lab4/demo.py --url http://127.0.0.1:18000 --auth artifacts/lab4-ci/auth.json
+      - name: Stop Compose release services
+        if: always()
+        run: |
+          if [ -f artifacts/lab4-ci/release.env ]; then
+            docker compose --env-file artifacts/lab4-ci/release.env -p school-lab4-ci down
+          fi

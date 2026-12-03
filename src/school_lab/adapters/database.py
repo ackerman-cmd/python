@@ -356,7 +356,7 @@ class PostgresJobs:
             async with self.sessions() as session:
                 await session.execute(select(Attempt.execution_no).limit(1))
                 version = await session.scalar(text("SELECT version_num FROM alembic_version"))
-                return bool(version == "0002_reliability")
+                return bool(version == "0003_decisions")
         except (DBAPIError, DispatcherUnavailable):
             return False
 

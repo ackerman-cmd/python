@@ -14,8 +14,10 @@ from sqlalchemy.exc import DBAPIError
 
 from school_lab.adapters.database import LeaderBusy, PostgresJobs
 from school_lab.adapters.database_errors import DATABASE_UNAVAILABLE, database_unavailable
+from school_lab.adapters.decision_records import PostgresDecisions
 from school_lab.adapters.dto import StrictInput
 from school_lab.adapters.process_runner import run_process
+from school_lab.application.decisions import DecisionWorkflow
 from school_lab.application.jobs import Dispatcher, DispatcherUnavailable, Runner, Work
 from school_lab.application.retry import RetryPolicy, TransientFailure
 from school_lab.application.submissions import Principal, SubmissionWorkflow
@@ -69,6 +71,7 @@ class Backend:
     store: PostgresJobs
     dispatcher: Dispatcher
     submissions: SubmissionWorkflow
+    decisions: DecisionWorkflow
 
     async def ready(self) -> bool:
         try:
@@ -148,4 +151,6 @@ def build_backend(settings: Settings, runner: Runner = run_process) -> Backend:
     submissions = SubmissionWorkflow(
         store, dispatcher, core.registry, settings.assignments, core.config_version
     )
-    return Backend(store, dispatcher, submissions)
+    return Backend(
+        store, dispatcher, submissions, DecisionWorkflow(PostgresDecisions(store.engine))
+    )

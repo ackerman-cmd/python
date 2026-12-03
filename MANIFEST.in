@@ -1,6 +1,6 @@
-include README.md AI_USAGE.md requirements-dev.lock
-include .gitignore
-include alembic.ini compose.yaml
+include README.md AI_USAGE.md requirements.lock requirements-dev.lock
+include .gitignore .dockerignore .env.example Dockerfile alembic.ini compose.yaml
+recursive-include .github/workflows *.yaml *.yml
 recursive-include migrations *.py *.mako
 recursive-include data *.json *.jsonl
 recursive-include docs *.md *.json *.xml

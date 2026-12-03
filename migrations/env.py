@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from school_lab.adapters.database import Base
+from school_lab.adapters.decision_records import SavedDecision as SavedDecision
 
 
 def migrate(connection: Connection) -> None:
