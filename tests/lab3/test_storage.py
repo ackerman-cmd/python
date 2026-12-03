@@ -16,6 +16,7 @@ from school_lab.application.jobs import (
     Status,
     Work,
 )
+from school_lab.application.retry import RetryPolicy
 from school_lab.application.submissions import Principal
 from school_lab.backend_bootstrap import Settings, build_backend
 from school_lab.domain.models import AnalysisContext, AnalysisReport, Submission
@@ -100,6 +101,7 @@ def test_connection_loss_stops_workers_and_fences_old_dispatcher(
             {original.assignment_id: context.assignment},
             concurrency_limit=1,
             queue_limit=1,
+            retry_policy=RetryPolicy(max_attempts=1),
         )
 
         async def hold(work: Work) -> AnalysisReport:

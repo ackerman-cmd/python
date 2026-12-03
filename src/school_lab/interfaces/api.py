@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -6,7 +7,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import Field
+from sqlalchemy.exc import DBAPIError
 
+from school_lab.adapters.database_errors import DATABASE_UNAVAILABLE, database_unavailable
 from school_lab.adapters.dto import StrictInput, SubmissionInput
 from school_lab.application.jobs import (
     AnalysisJob,
@@ -64,8 +67,28 @@ def build_api(settings: Settings, runner: Runner | None = None) -> FastAPI:
         return JSONResponse({"detail": exc.code}, status_code=statuses[exc.code])
 
     @app.exception_handler(DispatcherUnavailable)
-    async def unavailable(_: Request, exc: DispatcherUnavailable) -> JSONResponse:
+    async def unavailable(_: Request, exc: Exception) -> JSONResponse:
         return JSONResponse({"detail": "dispatcher_unavailable"}, status_code=503)
+
+    for error_type in DATABASE_UNAVAILABLE:
+        app.add_exception_handler(error_type, unavailable)
+
+    @app.exception_handler(DBAPIError)
+    async def database_error(request: Request, exc: DBAPIError) -> JSONResponse:
+        if database_unavailable(exc):
+            return await unavailable(request, exc)
+        logging.getLogger(__name__).error("PostgreSQL rejected a service operation")
+        return JSONResponse({"detail": "storage_error"}, status_code=500)
+
+    @app.get("/health/live")
+    async def live() -> dict[str, str]:
+        return {"status": "alive"}
+
+    @app.get("/health/ready", responses={503: {}})
+    async def ready() -> JSONResponse:
+        if await backend.ready():
+            return JSONResponse({"status": "ready"})
+        return JSONResponse({"status": "unavailable"}, status_code=503)
 
     @app.post(
         "/submissions",
@@ -74,6 +97,8 @@ def build_api(settings: Settings, runner: Runner | None = None) -> FastAPI:
         responses={200: {"description": "Повтор той же версии"}, 409: {}},
     )
     async def submit(body: SubmissionInput, user: User, response: Response) -> Receipt:
+        if not backend.dispatcher.ready:
+            raise DispatcherUnavailable
         accepted = await service.accept(body.to_domain(), user)
         if accepted.status == "duplicate":
             response.status_code = 200
@@ -89,6 +114,8 @@ def build_api(settings: Settings, runner: Runner | None = None) -> FastAPI:
         responses={404: {}, 409: {}, 429: {}, 503: {}},
     )
     async def enqueue(submission_id: str, body: AnalysisRequest, user: User) -> AnalysisJob:
+        if not backend.dispatcher.ready:
+            raise DispatcherUnavailable
         try:
             return await service.enqueue(
                 submission_id, body.analyzer_id, body.idempotency_key, user
@@ -114,4 +141,8 @@ def build_api(settings: Settings, runner: Runner | None = None) -> FastAPI:
 
 
 def create_app() -> FastAPI:
+    logger = logging.getLogger("school_lab.application.jobs")
+    if not logger.hasHandlers():
+        logger.addHandler(logging.StreamHandler())
+    logger.setLevel(logging.INFO)
     return build_api(Settings.from_env())

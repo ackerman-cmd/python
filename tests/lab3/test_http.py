@@ -77,6 +77,7 @@ def test_api_permissions_cancellation_and_real_process_restart(
     env = dict(
         os.environ,
         LAB3_DATABASE_URL=database_url,
+        LAB4_MAX_ATTEMPTS="1",
         LAB3_AUTH_FILE=str(auth),
         LAB3_CONCURRENCY="1",
         LAB3_QUEUE="1",
@@ -194,6 +195,7 @@ def test_defence_commands_reopen_identical_report(database_url: str, tmp_path: P
     env = dict(
         os.environ,
         LAB3_DATABASE_URL=database_url,
+        LAB4_MAX_ATTEMPTS="1",
         LAB3_DELAY_SECONDS="1",
         LAB3_AUTH_FILE=str(tmp_path / "artifacts/lab3/auth.json"),
     )

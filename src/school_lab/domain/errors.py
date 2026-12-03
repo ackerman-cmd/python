@@ -13,6 +13,10 @@ class SubmissionError(ApplicationError):
     pass
 
 
+class InvalidSource(ValueError):
+    pass
+
+
 class AnalysisFailure(ApplicationError):
     def __init__(self, message: str, *, field: str = "analysis") -> None:
         super().__init__("analysis_error", field, message)
