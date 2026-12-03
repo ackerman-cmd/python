@@ -1,0 +1,15 @@
+.git
+.idea
+.venv*
+artifacts
+build
+dist
+tests
+Магистры
+__pycache__
+*.pyc
+*.egg-info
+.env
+*.env
+data/*
+!data/assignments.json

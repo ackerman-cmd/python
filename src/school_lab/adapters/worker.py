@@ -8,6 +8,8 @@ from school_lab.adapters.dto import parse_assignment, parse_submission
 from school_lab.bootstrap import build_application
 from school_lab.domain.models import AnalysisContext
 
+INVALID_SOURCE_EXIT = 65
+
 
 def exit_if_parent_disappears() -> None:
     if not os.read(sys.stdin.fileno(), 1):
@@ -19,6 +21,10 @@ def main() -> None:
     Thread(target=exit_if_parent_disappears, daemon=True).start()
     app = build_application()
     submission = parse_submission(payload["submission"])
+    try:
+        compile(submission.code, "<submission>", "exec", dont_inherit=True)
+    except (SyntaxError, RecursionError, ValueError):
+        raise SystemExit(INVALID_SOURCE_EXIT) from None
     app.submission_service.accept(submission)
     snapshot = payload["context"]
     context = AnalysisContext(parse_assignment(snapshot["assignment"]), snapshot["config_version"])

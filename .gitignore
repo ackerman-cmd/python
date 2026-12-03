@@ -16,5 +16,8 @@ output/
 .coverage.*
 htmlcov/
 artifacts/
+.env
+*.env
+!.env.example
 Лекция.ipynb
 Магистры/
